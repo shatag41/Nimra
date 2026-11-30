@@ -542,13 +542,11 @@ function inquiryEmailRow(label, value) {
 function getConfiguredAdminEmail(spreadsheet) {
   var info = getCompanyInfoData(SpreadsheetService.getInstance().getSheet('CompanyInfo')) || {};
   var email = normalizeEmail(
-    Session.getEffectiveUser().getEmail() ||
-    NIMRA_OVERRIDE_TEST_EMAIL ||
     info.AdminEmail ||
     info['Admin Email'] ||
     info.Admin_Email ||
     info.Email ||
-    'tsenterprises.nat@gmail.com'
+    'admin@drinknimra.in'
   );
   return isValidEmail(email) ? email : '';
 }
@@ -1265,7 +1263,7 @@ function requestOrderCancellation(spreadsheet, params) {
     orderSheet.getRange(i + 1, cancellationRequestIdIndex + 1).setValue(requestId);
     orderSheet.getRange(i + 1, statusHistoryIndex + 1).setValue(appendStatusHistory(orderData[i][statusHistoryIndex], history[0]));
 
-    var adminEmail = Session.getEffectiveUser().getEmail() || NIMRA_OVERRIDE_TEST_EMAIL || 'tsenterprises.nat@gmail.com';
+    var adminEmail = getConfiguredAdminEmail(spreadsheet) || 'admin@drinknimra.in';
     sendNimraEmail(
       adminEmail,
       'NIMRA Cancellation Approval Needed: ' + orderId,
@@ -4024,7 +4022,7 @@ function resolveAliasFromSender(senderName, subject) {
   if (/support|otp|password|deletion|verify|reset/.test(sender + ' ' + title)) {
     return { fromAlias: 'support', replyTo: 'support@drinknimra.in' };
   }
-  return { fromAlias: 'nimra', replyTo: 'support@drinknimra.in' };
+  return { fromAlias: 'nimra', replyTo: 'nimra@drinknimra.in' };
 }
 
 function sendNimraEmail(email, subject, plainBody, htmlBody, senderName) {
@@ -4067,8 +4065,8 @@ function sendNimraEmail(email, subject, plainBody, htmlBody, senderName) {
   }
 }
 
-// ── HARDCODE YOUR EMAIL HERE if Session.getEffectiveUser() keeps failing ──
-var NIMRA_OVERRIDE_TEST_EMAIL = ''; // e.g. 'yourname@gmail.com'
+// Optional recipient for Apps Script email authorization tests.
+var NIMRA_OVERRIDE_TEST_EMAIL = ''; // e.g. 'admin@drinknimra.in'
 
 function authorizeNimraEmailSending() {
   // Try to get email from session; fall back to override
@@ -4082,7 +4080,7 @@ function authorizeNimraEmailSending() {
     throw new Error(
       'Could not get a valid email address.\n' +
       'Session returned: [' + rawEmail + ']\n' +
-      'Fix: Set NIMRA_OVERRIDE_TEST_EMAIL at the top of this script to your Gmail address and run again.\n' +
+      'Fix: Set NIMRA_OVERRIDE_TEST_EMAIL at the top of this script to a valid test recipient and run again.\n' +
       'Also make sure you are running this function from the Apps Script EDITOR (not via web app URL).'
     );
   }
