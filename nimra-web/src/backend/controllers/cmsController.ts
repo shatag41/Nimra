@@ -9,6 +9,17 @@ import { isAdminStorageRequest } from '@/backend/storage/storageAuth';
 import { mergeCompanyInfo } from '@/utils/companyInfo';
 import { getCustomerDeletionEligibility } from '@/utils/customerDeletion';
 import { canEditOrderDeliveryAddress, cancellationRestrictionMessage, deliveryAddressRestrictionMessage } from '@/utils/orderStatus';
+import { emailTemplates, sendEmail } from '@/backend/controllers/mailer';
+
+const sendTransactionalEmail = async (context: string, message: Parameters<typeof sendEmail>[0]) => {
+  try {
+    await sendEmail(message);
+  } catch (err) {
+    console.error(`[Email] ${context} delivery failed:`, err);
+  }
+};
+
+const getAdminEmail = () => process.env.SMTP_USER || 'nimra@drinknimra.in';
 
 const EMAIL_PREFERENCE_DEFAULTS = {
   orderConfirmation: true,
@@ -836,6 +847,13 @@ export async function handlePost(req: NextRequest) {
             localOTPCache.delete(normalizedEmail);
             liveGetCache.clear();
             invalidateCMSCache('resetPassword');
+            await sendTransactionalEmail('password reset confirmation', {
+              to: normalizedEmail,
+              from: 'support',
+              replyTo: 'support@drinknimra.in',
+              subject: 'Your NIMRA password was changed',
+              html: emailTemplates.passwordResetConfirmation(),
+            });
           }
           if (cmsCrudType && data.success) {
             const entityBody = cmsCrudType === 'productCRUD' ? body.product || {} : body.banner || {};
@@ -863,6 +881,8 @@ export async function handlePost(req: NextRequest) {
             );
           }
           invalidateCMSCache(payload.type);
+          // Apps Script sends order confirmations and status updates after it
+          // commits those operations, so the proxy must not send them again.
           return NextResponse.json(data);
         }
         backendError = 'Apps Script returned a non-JSON response. Check the Web App deployment URL and access settings.';
@@ -958,6 +978,22 @@ export async function handlePost(req: NextRequest) {
       fallbackData.notifications.unshift(adminNotif);
 
       await syncLocalDB('save');
+      const orderCustomerEmail = String(payload.customer?.email || '').trim();
+      if (orderCustomerEmail) {
+        await sendTransactionalEmail('order confirmation', {
+          to: orderCustomerEmail,
+          from: 'orders',
+          replyTo: 'orders@drinknimra.in',
+          subject: `NIMRA order ${orderId}`,
+          html: emailTemplates.orderConfirmation(savedOrder),
+        });
+      }
+      await sendTransactionalEmail('new order admin notification', {
+        to: getAdminEmail(),
+        from: 'admin',
+        subject: `New NIMRA order ${orderId}`,
+        html: emailTemplates.adminOrder(savedOrder),
+      });
       const customerUserId = String(payload.userId || payload.customer?.userId || '').trim();
       const customerEmail = String(payload.customer?.email || '').trim().toLowerCase();
       const customerMobile = String(payload.customer?.mobile || '').replace(/\D/g, '').slice(-10);
@@ -1151,8 +1187,19 @@ export async function handlePost(req: NextRequest) {
         };
         if (!fallbackData.notifications) fallbackData.notifications = [];
         fallbackData.notifications.unshift(customerNotif);
+        await syncLocalDB('save');
+        const changedOrder = fallbackData.orders[orderIndex];
+        const customerEmail = String(changedOrder.customer?.email || '').trim();
+        if (customerEmail) {
+          await sendTransactionalEmail('shipping update', {
+            to: customerEmail,
+            from: 'orders',
+            replyTo: 'orders@drinknimra.in',
+            subject: `NIMRA order ${orderId} update`,
+            html: emailTemplates.shippingUpdate(orderId, status),
+          });
+        }
       }
-      await syncLocalDB('save');
       return NextResponse.json({
         success: true,
         message: `Updated status to ${status} successfully`
@@ -1191,6 +1238,13 @@ export async function handlePost(req: NextRequest) {
       fallbackData.notifications.unshift(adminNotif);
 
       await syncLocalDB('save');
+      await sendTransactionalEmail('contact enquiry admin notification', {
+        to: getAdminEmail(),
+        from: 'admin',
+        subject: `NIMRA enquiry: ${String(payload.subject || 'Contact request')}`,
+        html: emailTemplates.adminInquiry(payload),
+        replyTo: String(payload.email || 'support@drinknimra.in'),
+      });
       return NextResponse.json({
         success: true,
         message: 'Inquiry submitted successfully (local fallback mode)'

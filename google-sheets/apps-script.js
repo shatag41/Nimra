@@ -4,6 +4,8 @@
  * Set Access to "Anyone" and Execute as "Me".
  */
 
+var NIMRA_WEB_BASE_URL = 'https://drinknimra.in';
+var NIMRA_SMTP_RELAY_SECRET = 'e72SVNQ5Prg9zh7Mtr6MlkO1zPWIJp1w6nkTWadCj+M=';
 
 var SpreadsheetService = (function() {
   var instance;
@@ -4007,41 +4009,61 @@ function getErrorMessage(error) {
   return error.message || error.toString();
 }
 
+function resolveAliasFromSender(senderName, subject) {
+  var sender = String(senderName || '').toLowerCase();
+  var title = String(subject || '').toLowerCase();
+  if (/admin|inquiry|enquiry|approval needed|cancellation request/.test(sender + ' ' + title)) {
+    return { fromAlias: 'admin', replyTo: 'admin@drinknimra.in' };
+  }
+  if (/order|shipping|status update|cancellation (approved|rejected|decision)/.test(sender + ' ' + title)) {
+    return { fromAlias: 'orders', replyTo: 'orders@drinknimra.in' };
+  }
+  if (/welcome/.test(sender + ' ' + title)) {
+    return { fromAlias: 'info', replyTo: 'support@drinknimra.in' };
+  }
+  if (/support|otp|password|deletion|verify|reset/.test(sender + ' ' + title)) {
+    return { fromAlias: 'support', replyTo: 'support@drinknimra.in' };
+  }
+  return { fromAlias: 'nimra', replyTo: 'support@drinknimra.in' };
+}
+
 function sendNimraEmail(email, subject, plainBody, htmlBody, senderName) {
   email = normalizeEmail(email);
   if (!email || !isValidEmail(email)) {
     return { sent: false, error: 'Invalid email address.' };
   }
 
-  var message = {
-    to: email,
-    subject: subject,
-    body: plainBody,
-    htmlBody: htmlBody,
-    name: senderName || 'NIMRA Support',
-    replyTo: 'tsenterprises.nat@gmail.com'
-  };
-
   try {
-    MailApp.sendEmail(message);
-    Logger.log('Email sent with MailApp to ' + email + ' subject: ' + subject);
-    return { sent: true };
-  } catch (mailError) {
-    var mailErrorMessage = getErrorMessage(mailError);
-    Logger.log('MailApp failed for ' + email + ': ' + mailErrorMessage);
-    try {
-      GmailApp.sendEmail(email, subject, plainBody, {
-        htmlBody: htmlBody,
-        name: senderName || 'NIMRA Support',
-        replyTo: 'tsenterprises.nat@gmail.com'
-      });
-      Logger.log('Email sent with GmailApp to ' + email + ' subject: ' + subject);
+    var alias = resolveAliasFromSender(senderName, subject);
+    var response = UrlFetchApp.fetch(NIMRA_WEB_BASE_URL + '/api/smtp-relay', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        secret: NIMRA_SMTP_RELAY_SECRET,
+        to: email,
+        subject: subject,
+        html: htmlBody || '',
+        text: plainBody || '',
+        fromAlias: alias.fromAlias,
+        replyTo: alias.replyTo
+      }),
+      muteHttpExceptions: true
+    });
+    var status = response.getResponseCode();
+    var responseText = response.getContentText();
+    var result = {};
+    try { result = JSON.parse(responseText); } catch (parseError) {}
+    if (status >= 200 && status < 300 && result.success === true) {
+      Logger.log('Email sent through NIMRA SMTP relay to ' + email + ' subject: ' + subject);
       return { sent: true };
-    } catch (gmailError) {
-      var gmailErrorMessage = getErrorMessage(gmailError);
-      Logger.log('GmailApp failed for ' + email + ': ' + gmailErrorMessage);
-      return { sent: false, error: mailErrorMessage + ' | GmailApp: ' + gmailErrorMessage };
     }
+    var error = result.error || ('SMTP relay returned HTTP ' + status + '.');
+    Logger.log('NIMRA SMTP relay failed for ' + email + ': ' + error);
+    return { sent: false, error: error };
+  } catch (error) {
+    var errorMessage = getErrorMessage(error);
+    Logger.log('NIMRA SMTP relay request failed for ' + email + ': ' + errorMessage);
+    return { sent: false, error: errorMessage };
   }
 }
 
